@@ -71,21 +71,32 @@ class TextMove:
 
     def frame(self):
         scene = self.canvas.scene()
-        for item in self.overlay:
-            scene.removeItem(item)
-        self.overlay = []
         if not self.rect_:
+            for item in self.overlay:
+                scene.removeItem(item)
+            self.overlay = []
             return
         x, y, w, h = self.rect_
-        s, pts = self.handles()
+        size, pts = self.handles()
         pen = self.pen("#2f9bff", 2)
-        self.overlay = [scene.addRect(x, y, w, h, pen)]
-        for point in pts.values():
-            self.overlay.append(scene.addRect(point.x() - s, point.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff")))
-        # Rotation knob remains above the centre of the top edge.
-        knob = QPointF(x + w / 2, y - 4 * s)
-        self.overlay.extend([scene.addLine(x + w / 2, y, knob.x(), knob.y(), pen),
-                             scene.addEllipse(knob.x() - s, knob.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff"))])
+        if len(self.overlay) != 11:
+            for item in self.overlay:
+                scene.removeItem(item)
+            self.overlay = [scene.addRect(x, y, w, h, pen)]
+            for point in pts.values():
+                self.overlay.append(scene.addRect(point.x() - size, point.y() - size,
+                                                   2 * size, 2 * size, pen, QColor("#ffffff")))
+            knob = QPointF(x + w / 2, y - 4 * size)
+            self.overlay.extend([scene.addLine(x + w / 2, y, knob.x(), knob.y(), pen),
+                                 scene.addEllipse(knob.x() - size, knob.y() - size,
+                                                  2 * size, 2 * size, pen, QColor("#ffffff"))])
+            return
+        self.overlay[0].setRect(x, y, w, h)
+        for item, point in zip(self.overlay[1:9], pts.values()):
+            item.setRect(point.x() - size, point.y() - size, 2 * size, 2 * size)
+        knob = QPointF(x + w / 2, y - 4 * size)
+        self.overlay[9].setLine(x + w / 2, y, knob.x(), knob.y())
+        self.overlay[10].setRect(knob.x() - size, knob.y() - size, 2 * size, 2 * size)
 
     def grab_text(self, x, y):
         self.drag = None
@@ -147,6 +158,7 @@ class TextMove:
         right, bottom = min(page_w, left + int(rw)), min(page_h, top + int(rh))
         self.drag["crop"] = (left, top, right, bottom)
         self.drag["text_item"] = self.canvas.scene().addPixmap(QPixmap())
+        self.drag["text_item"].setTransformationMode(Qt.FastTransformation)
         self.drag["text_item"].setZValue(10)
         return True
 
