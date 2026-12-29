@@ -196,9 +196,12 @@ class TextMove:
         preview = Image.new("RGBA", (right - left, bottom - top), (0, 0, 0, 0))
         lay = dict(d["lay"])
         lay["ox"], lay["oy"] = lay["ox"] - left, lay["oy"] - top
-        draw_layout(preview, {**lay, "adj": adj}, self.font.currentData())
+        # Translate the small overlay item instead of moving its pixels inside the
+        # crop. This keeps long drags smooth without clipping text at the crop edge.
+        paint_adj = {**adj, "dx": 0, "dy": 0}
+        draw_layout(preview, {**lay, "adj": paint_adj}, self.font.currentData())
         d["text_item"].setPixmap(self.pixmap_rgba(preview))
-        d["text_item"].setPos(left, top)
+        d["text_item"].setPos(left + float(adj.get("dx", 0)), top + float(adj.get("dy", 0)))
         # Update the transform frame mathematically; don't scan a full-page image
         # on every mouse movement to find the new text bounds.
         base_rect = d.get("rect")
