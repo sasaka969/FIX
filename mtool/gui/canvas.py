@@ -17,7 +17,7 @@ class Canvas(QGraphicsView):
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self))  # parented, or Python frees it
-        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setRenderHints(QPainter.Antialiasing)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.tool, self.brush_px = "move", 20
         self.start = self.last = self.band = self.item = None
