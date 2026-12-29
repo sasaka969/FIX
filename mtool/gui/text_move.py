@@ -119,6 +119,9 @@ class TextMove:
         return True
 
     def drag_text(self, x, y):
+        if self.job:
+            self.drag = None
+            return
         d = self.drag
         if not d:
             return
@@ -150,6 +153,9 @@ class TextMove:
         self.frame()
 
     def drop_text(self):
+        if self.job:
+            self.drag = None
+            return
         d, self.drag = self.drag, None
         if d and d["back"] is not None:
             self.load_bubble()
