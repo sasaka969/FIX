@@ -39,6 +39,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.resize(1360, 880)
         self.setAcceptDrops(True)
         self.pages, self.page, self.img, self.current, self.job, self.loading = [], None, None, -1, None, False
+        self._pending_page_row = None
         self.drag, self.rect_, self.pix, self.overlay = None, None, None, []
         self.cache = None
         self._display_pixmap_key, self._display_pixmap = None, None
@@ -288,7 +289,12 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.thumbs.setCurrentRow(0)
 
     def show_page(self, row):
-        if self.job or not 0 <= row < len(self.pages):
+        if not 0 <= row < len(self.pages):
+            return
+        if self.job:
+            # Keep the newest requested page; do not silently discard navigation
+            # while a previous page is loading, detecting, or being read.
+            self._pending_page_row = row
             return
         self.timer.stop()
         self.save()
@@ -649,6 +655,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.job.wait()
             self.job = None
             self.stop_button.setVisible(False)
+            pending_row, self._pending_page_row = self._pending_page_row, None
             if error:
                 if failed:
                     try:
@@ -660,6 +667,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
                 done(result)
             except Exception:
                 self.error(traceback.format_exc())
+            finally:
+                if pending_row is not None and pending_row != self.current:
+                    QTimer.singleShot(0, lambda r=pending_row: self.show_page(r))
 
         self.job.done.connect(lambda r: finish(r))
         self.job.failed.connect(lambda e: finish(error=e))
