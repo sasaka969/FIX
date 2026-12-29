@@ -4,7 +4,7 @@ import math
 
 import cv2
 import numpy as np
-from PIL import Image, ImageChops
+from PIL import Image
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QPen, QPixmap
 from PySide6.QtWidgets import QApplication
@@ -37,7 +37,7 @@ class TextMove:
         return "" if t == "-" else t
 
     def text_rect(self, b):
-        """Find the rendered text bounds, caching repeated selections of the same bubble."""
+        """Find text bounds in a small bubble-local render, not a full-page image."""
         text = self.text_of(b)
         if not text:
             return None
@@ -49,10 +49,21 @@ class TextMove:
             cache = self._text_rect_cache = {}
         if key in cache:
             return cache[key]
-        blank = Image.new("RGB", (self.img.shape[1], self.img.shape[0]), (128, 128, 128))
-        draw_layout(blank, layout(b, text, font, True), font)
-        box = ImageChops.difference(blank, Image.new("RGB", blank.size, (128, 128, 128))).getbbox()
-        result = (box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
+        lay = layout(b, text, font, True)
+        x, y, w, h = b["bbox"]
+        adj = b.get("adj") or {}
+        cx = lay["cx"] + lay["ox"] + float(adj.get("dx", 0))
+        cy = lay["cy"] + lay["oy"] + float(adj.get("dy", 0))
+        page_h, page_w = self.img.shape[:2]
+        rw, rh = max(w * 5, 320), max(h * 5, 240)
+        left = max(0, min(page_w - 1, int(cx - rw / 2)))
+        top = max(0, min(page_h - 1, int(cy - rh / 2)))
+        right, bottom = min(page_w, left + int(rw)), min(page_h, top + int(rh))
+        preview = Image.new("RGBA", (right - left, bottom - top), (0, 0, 0, 0))
+        lay["ox"], lay["oy"] = lay["ox"] - left, lay["oy"] - top
+        draw_layout(preview, lay, font)
+        box = preview.getchannel("A").getbbox()
+        result = (left + box[0], top + box[1], box[2] - box[0], box[3] - box[1]) if box else None
         if len(cache) >= 256:
             cache.clear()
         cache[key] = result
