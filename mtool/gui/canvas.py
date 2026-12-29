@@ -37,10 +37,11 @@ class Canvas(QGraphicsView):
         self.zoomed.emit()
 
     def wheelEvent(self, e):
-        if e.modifiers() & Qt.ControlModifier:
+        if e.modifiers() & (Qt.AltModifier | Qt.ControlModifier):
             f = 1.2 if e.angleDelta().y() > 0 else 1 / 1.2
             self.scale(f, f)
             self.zoomed.emit()
+            e.accept()
         else:
             super().wheelEvent(e)
 
