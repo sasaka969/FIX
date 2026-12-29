@@ -318,7 +318,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.page, self.img, old_base, self.current = previous
             if old_base is not None:
                 self.base = old_base
+            self.thumbs.blockSignals(True)
             self.thumbs.setCurrentRow(self.current)
+            self.thumbs.blockSignals(False)
 
         self.run(f"Loading {page.path.name}...", work, done, failed)
 
@@ -633,7 +635,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.stop_button.setVisible(False)
             if error:
                 if failed:
-                    failed()
+                    try:
+                        failed()
+                    except Exception:
+                        error += "\n\nFailure while recovering:\n" + traceback.format_exc()
                 return self.error(error)
             try:
                 done(result)
@@ -672,11 +677,15 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.run(f"Detecting {len(pages)} page(s). The first run downloads the model.", work, done)
 
     def detect_page(self):
-        if self.page and (not any(b.get("en") for b in self.page.bubbles) or QMessageBox.question(
+        if self.job or not self.page:
+            return
+        if not any(b.get("en") for b in self.page.bubbles) or QMessageBox.question(
                 self, "Detect again?", "This replaces the bubbles and translations on this page.") == QMessageBox.Yes):
             self.find([self.page])
 
     def detect_all(self):
+        if self.job:
+            return
         todo = [p for p in self.pages if not p.bubbles and not p.locked]  # never replace existing work
         if todo:
             self.find(todo)
