@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .. import reader, translate
 from ..detect import detect
-from ..ocr import install_ocr, ocr_available
+from ..ocr import install_ocr, ocr_available, read_any
 from ..symbols import has_glyph
 from .project import read
 from .settings import Settings
