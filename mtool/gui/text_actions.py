@@ -43,7 +43,7 @@ class TextActions:
                 return self.statusBar().showMessage("No text was recognized in that crop.")
             QApplication.clipboard().setText(result)
             QMessageBox.information(self, "Japanese OCR results",
-                                    result + "\\n\\nAll distinct readings were copied to the clipboard.")
+                                    result + "\n\nAll distinct readings were copied to the clipboard.")
 
         self.run("Reading text crop (trying several image variants)...", work, done)
 
