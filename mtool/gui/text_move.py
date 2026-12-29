@@ -21,6 +21,11 @@ class TextMove:
         h, w = rgb.shape[:2]
         return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy())
 
+    def pixmap_rgba(self, image):
+        rgba = np.ascontiguousarray(np.asarray(image.convert("RGBA")))
+        h, w = rgba.shape[:2]
+        return QPixmap.fromImage(QImage(rgba.data, w, h, 4 * w, QImage.Format_RGBA8888).copy())
+
     def pen(self, color, width):
         pen = QPen(QColor(color), width)
         pen.setCosmetic(True)
@@ -128,6 +133,21 @@ class TextMove:
         erase_text(bgr, b, bool((b.get("adj") or {}).get("fill")))
         self.drag["back"] = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         self.drag["lay"] = layout(b, text, font, True)
+        # Keep the page pixmap fixed during the drag; only redraw a small transparent
+        # text layer instead of copying/converting the entire manga page per mouse event.
+        self.pix.setPixmap(self.pixmap(np.ascontiguousarray(np.asarray(self.drag["back"]))))
+        x, y, w, h = b["bbox"]
+        adj = b.get("adj") or {}
+        cx = self.drag["lay"]["cx"] + self.drag["lay"]["ox"] + float(adj.get("dx", 0))
+        cy = self.drag["lay"]["cy"] + self.drag["lay"]["oy"] + float(adj.get("dy", 0))
+        page_h, page_w = self.img.shape[:2]
+        rw, rh = max(w * 5, 320), max(h * 5, 240)
+        left = max(0, min(page_w - 1, int(cx - rw / 2)))
+        top = max(0, min(page_h - 1, int(cy - rh / 2)))
+        right, bottom = min(page_w, left + int(rw)), min(page_h, top + int(rh))
+        self.drag["crop"] = (left, top, right, bottom)
+        self.drag["text_item"] = self.canvas.scene().addPixmap(QPixmap())
+        self.drag["text_item"].setZValue(10)
         return True
 
     def drag_text(self, x, y):
@@ -172,10 +192,23 @@ class TextMove:
                 turn = math.degrees(math.atan2(y - cy, x - cx) - math.atan2(y0 - cy, x0 - cx))
                 adj["angle"] = round((old.get("angle", 0) - turn + 180) % 360 - 180)
         b["adj"] = adj
-        frame = d["back"].copy()
-        draw_layout(frame, {**d["lay"], "adj": adj}, self.font.currentData())
-        self.pix.setPixmap(self.pixmap(np.ascontiguousarray(frame)))
-        self.rect_ = self.text_rect(b)
+        left, top, right, bottom = d["crop"]
+        preview = Image.new("RGBA", (right - left, bottom - top), (0, 0, 0, 0))
+        lay = dict(d["lay"])
+        lay["ox"], lay["oy"] = lay["ox"] - left, lay["oy"] - top
+        draw_layout(preview, {**lay, "adj": adj}, self.font.currentData())
+        d["text_item"].setPixmap(self.pixmap_rgba(preview))
+        d["text_item"].setPos(left, top)
+        # Update the transform frame mathematically; don't scan a full-page image
+        # on every mouse movement to find the new text bounds.
+        base_rect = d.get("rect")
+        if base_rect:
+            bx, by, bw, bh = base_rect
+            sx = float(adj.get("scale_x", 1.0))
+            sy = float(adj.get("scale_y", 1.0))
+            cx = bx + bw / 2 + float(adj.get("dx", 0)) - float(old.get("dx", 0))
+            cy = by + bh / 2 + float(adj.get("dy", 0)) - float(old.get("dy", 0))
+            self.rect_ = (cx - bw * sx / 2, cy - bh * sy / 2, bw * sx, bh * sy)
         self.frame()
 
     def drop_text(self):
@@ -184,6 +217,9 @@ class TextMove:
             return
         d, self.drag = self.drag, None
         if d and d["back"] is not None:
+            item = d.get("text_item")
+            if item is not None:
+                self.canvas.scene().removeItem(item)
             self.load_bubble()
             self.save()
 
