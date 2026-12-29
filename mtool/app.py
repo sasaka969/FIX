@@ -488,11 +488,14 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         item.setText(f"{p.path.name}\n{done}/{len(p.bubbles)} translated" if p.bubbles else p.path.name)
 
     def set_ai(self, on):
+        if self.job:
+            previous = self.ai.blockSignals(True)
+            self.ai.setChecked(not on)  # restore the previous state without triggering another toggle
+            self.ai.blockSignals(previous)
+            return
         if not on:
             inpaint.unload()
             return self.rebuild()
-        if self.job:
-            return self.ai.setChecked(False)
         self.run("Loading AI cleanup. The first time downloads 208 MB.", inpaint.load,
                  lambda _: self.rebuild(), lambda: self.ai.setChecked(False))
 
