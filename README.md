@@ -65,13 +65,15 @@ Full list in [CHANGELOG.md](CHANGELOG.md). Older versions stay available under *
 
 ## Quick start
 
-Supported platforms: **Windows and Linux only**. macOS is not supported; the launcher exits with an explanatory message.\n\nInstall Python 3.10 or newer, then download this project (**Code > Download ZIP**) and unzip it.
+Supported platforms: **Windows and Linux only**. macOS is not supported; the launcher exits with an explanatory message.
+
+Install Python 3.10 or newer, then download this project (**Code > Download ZIP**) and unzip it.
 
 | System | Start |
 |---|---|
 | Windows | double-click `run.bat` |
 | Linux | `bash run.sh` |
-| Any | `python mangatool.py` |
+| Windows / Linux | `python mangatool.py` |
 
 The first run asks `[Y/n]` and installs into a private `.venv` folder. It needs internet.
 
