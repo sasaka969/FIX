@@ -149,6 +149,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         mid.addLayout(row)
 
         self.crop = QLabel(alignment=Qt.AlignCenter)
+        read_crop_button = QPushButton("Read any text from clipboard crop")
+        read_crop_button.setToolTip("Copy a crop with Win+Shift+S, then read floating text and sound effects.")
+        read_crop_button.clicked.connect(self.read_clipboard_crop)
         self.list = BubbleList()
         self.list.reordered.connect(self.apply_list_order)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -212,6 +215,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         section("Original")
         for w in (self.crop, self.jp):
             col.addWidget(w)
+        col.addWidget(read_crop_button)
         col.addLayout(buttons)
         section("Translation")
         col.addWidget(self.en)
