@@ -25,12 +25,12 @@ def get_ocr():
         if _MOCR is None:
             try:
                 import torch
-            torch.set_num_threads(CPU_THREADS)
-            try:
-                torch.set_num_interop_threads(1)
-            except RuntimeError:
-                pass  # PyTorch may already have started its inter-op pool
-            from manga_ocr import MangaOcr
+                torch.set_num_threads(CPU_THREADS)
+                try:
+                    torch.set_num_interop_threads(1)
+                except RuntimeError:
+                    pass  # PyTorch may already have started its inter-op pool
+                from manga_ocr import MangaOcr
             except ImportError:
                 raise RuntimeError("manga-ocr is not installed. Run:  python mangatool.py setup --ocr")
             t = time.time()
