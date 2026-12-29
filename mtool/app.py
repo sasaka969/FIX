@@ -595,19 +595,31 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         b = self.bubble()
         if not b or self.job:
             return
-        try:
-            cut, _ = auto_cut(self.img, b)
+        page, img = self.page, self.img
+        row = self.list.currentRow()
+        bubble = copy.deepcopy(b)
+        next_id = max((c["id"] for c in page.bubbles), default=0) + 1
+
+        def work():
+            cut, _ = auto_cut(img, bubble)
             if cut is None:
                 raise ValueError("No join found. Delete it and drag two boxes instead.")
-            parts = split_bubble(self.img, b, cut, max(c["id"] for c in self.page.bubbles) + 1)
-        except ValueError as e:
-            return self.statusBar().showMessage(str(e))
-        self.page.keep()
-        row = self.list.currentRow()
-        self.page.bubbles[row:row + 1] = parts
-        number(self.page.bubbles)
-        self.fill(row)
-        self.save()
+            return split_bubble(img, bubble, cut, next_id)
+
+        def done(parts):
+            if self.page is not page:
+                return
+            page.keep()
+            page.bubbles[row:row + 1] = parts
+            number(page.bubbles)
+            self.fill(row)
+            self.save()
+
+        def failed():
+            # ValueError is reported by run(); leave the original bubble untouched.
+            return
+
+        self.run("Splitting bubble...", work, done, failed)
 
     def undo(self):
         if self.page and self.page.undo and not self.job:
