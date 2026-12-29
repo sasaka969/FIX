@@ -15,6 +15,12 @@ from mtool.symbols import runs  # noqa: E402
 
 
 class Smoke(unittest.TestCase):
+    def test_desktop_package_imports(self):
+        import mtool.app
+        import mtool.gui.canvas
+        import mtool.gui.project
+        self.assertEqual(mtool.__version__, "0.10.1")
+
     def test_detect_and_render(self):
         page = np.full((1500, 1100, 3), 200, np.uint8)
         cv2.ellipse(page, (550, 750), (230, 190), 0, 0, 360, (255, 255, 255), -1)
