@@ -74,7 +74,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.ai.toggled.connect(self.set_ai)
         self.lock_ratio = act("Lock transform proportions", "", checkable=True)\n        menus = (("File", [openf, opend, *exports]),
                  ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split),
-                           act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en)]),
+                           act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en), self.lock_ratio]),
                  ("Page", [det, act("Detect all pages", "Ctrl+Shift+D", self.detect_all), jp, tr, run, self.rtl]),
                  ("View", [self.preview, self.numbers, act("Fit page", "Ctrl+0", lambda: self.canvas.fit())]),
                  ("Settings", [act("Translation settings", "Ctrl+,", self.settings), self.ai]))
