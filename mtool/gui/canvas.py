@@ -55,19 +55,6 @@ class Canvas(QGraphicsView):
             super().wheelEvent(e)
 
     def keyPressEvent(self, e):
-        # Photoshop-style horizontal canvas navigation:
-        # Ctrl+Up moves the view left; Ctrl+Down moves it right.
-        if e.modifiers() & Qt.ControlModifier:
-            if e.key() == Qt.Key_Up:
-                bar = self.horizontalScrollBar()
-                bar.setValue(bar.value() - max(40, bar.singleStep() * 5))
-                e.accept()
-                return
-            if e.key() == Qt.Key_Down:
-                bar = self.horizontalScrollBar()
-                bar.setValue(bar.value() + max(40, bar.singleStep() * 5))
-                e.accept()
-                return
         step = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}.get(e.key())
         if step and self.tool == "move" and not (e.modifiers() & Qt.ControlModifier):
             k = 10 if e.modifiers() & Qt.ShiftModifier else 1
