@@ -7,6 +7,8 @@
 - Keep the editor responsive during background work and avoid decoding every page thumbnail when opening a folder.
 - Cache repeated text-bound calculations and preview pixmaps; avoid launching duplicate preview jobs.
 - Include full Python tracebacks in background-task error messages.
-- Officially target Windows and Linux; macOS is unsupported and excluded from CI.
+- Officially target Windows and Linux; macOS is unsupported, blocked by the launcher, and excluded from CI.
+- Fix Alt+wheel zoom direction (including natural-scroll devices), with pointer-centred zoom and sensible zoom limits.
+- Add Photoshop-style horizontal canvas panning: Ctrl+Up pans left and Ctrl+Down pans right.
 
 ## 0.10.0
