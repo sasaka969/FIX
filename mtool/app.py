@@ -30,7 +30,7 @@ from .fonts import find_font, list_fonts
 from .manual import custom_region
 from .ocr import _ocr_crop, ocr_available
 from .render import render
-from .split import auto_cut, split_bubble
+from .split import auto_cut, merge_pieces, resolve_text, split_bubble
 
 class Window(Order, TextMove, TextActions, Export, QMainWindow):
     def __init__(self):
@@ -66,6 +66,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         run = act("Translate all pages", "Ctrl+Shift+G", lambda: self.translate_pages(True))
         exports = [act("Export images", "Ctrl+E", self.export), act("Export CBZ", "Ctrl+Shift+E", lambda: self.export(True)),
                    act("Export PDF", "Ctrl+Shift+P", lambda: self.export("pdf"))]
+        zoom_out = act("Zoom out", "Ctrl+-", lambda: self.canvas.zoom_out())
+        zoom_in = act("Zoom in", "Ctrl+=", lambda: self.canvas.zoom_in())
+        fit_page = act("Fit page", "Ctrl+0", lambda: self.canvas.fit())
+        merge = act("Merge split bubble", "Ctrl+Shift+J", self.merge_split)
         self.preview = act("Show translation", "Ctrl+T", checkable=True, checked=True)
         self.preview.toggled.connect(lambda _: self.draw())
         self.numbers = act("Show bubble numbers", "", checkable=True, checked=True)
@@ -75,10 +79,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.ai.toggled.connect(self.set_ai)
         self.lock_ratio = act("Lock transform proportions", "", checkable=True)
         menus = (("File", [openf, opend, *exports]),
-                 ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split),
+                 ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split), merge,
                            act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en), self.lock_ratio]),
                  ("Page", [det, act("Detect all pages", "Ctrl+Shift+D", self.detect_all), jp, tr, run, self.rtl]),
-                 ("View", [self.preview, self.numbers, act("Fit page", "Ctrl+0", lambda: self.canvas.fit())]),
+                 ("View", [zoom_in, zoom_out, fit_page, self.preview, self.numbers]),
                  ("Settings", [act("Translation settings", "Ctrl+,", self.settings), self.ai]))
         for name, actions in menus:
             self.menuBar().addMenu(name).addActions(actions)
@@ -107,6 +111,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         gap.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         top.addWidget(gap)
         top.addAction(self.preview)
+        top.addSeparator()
+        top.addActions([zoom_out, zoom_in, fit_page])
 
         self.thumbs = QListWidget()
         self.thumbs.setIconSize(QSize(56, 80))
@@ -631,6 +637,28 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             return
 
         self.run("Splitting bubble...", work, done, failed)
+
+    def merge_split(self):
+        b = self.bubble()
+        if not self.page or self.job or not b:
+            return
+        group = b.get("group")
+        if group is None:
+            return self.statusBar().showMessage("Select one half of a split bubble first.")
+        members = [c for c in self.page.bubbles if c.get("group") == group]
+        if len(members) < 2:
+            return self.statusBar().showMessage("This split bubble has no other part to merge.")
+        row = min(self.page.bubbles.index(c) for c in members)
+        merged = merge_pieces(members)
+        merged["jp"] = " ".join(c.get("jp", "").strip() for c in members if c.get("jp", "").strip())
+        merged["en"] = resolve_text(members).get(members[0]["id"], merged.get("en", ""))
+        self.page.keep()
+        self.page.bubbles = [c for c in self.page.bubbles if c.get("group") != group]
+        self.page.bubbles.insert(row, merged)
+        number(self.page.bubbles)
+        self.fill(row)
+        self.save()
+        self.statusBar().showMessage("Split bubble merged back into one.")
 
     def undo(self):
         if self.page and self.page.undo and not self.job:
