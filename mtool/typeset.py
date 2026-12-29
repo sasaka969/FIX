@@ -178,8 +178,7 @@ def layout(bubble, text, font_path, upper=True):
 
 
 def draw_layout(pil, lay, font_path):
-    """Draw a computed layout, applying the bubble's manual adjustments:
-    move (dx, dy), size (scale), line spacing, rotation, text colour and outline."""
+    """Draw fitted text with independent horizontal/vertical scaling and rotation."""
     adj = lay.get("adj") or {}
     res = lay["res"]
     white = adj.get("color") == "white"
@@ -187,38 +186,38 @@ def draw_layout(pil, lay, font_path):
     dx, dy = float(adj.get("dx", 0)), float(adj.get("dy", 0))
     draw = ImageDraw.Draw(pil)
     if res is None:
-        draw_line(draw, (lay["cx"] + lay["ox"] + dx, lay["cy"] + lay["oy"] + dy), lay["text"], font_path, 8,
-                  fill=ink)  # nothing fit: tiny text, caller warns
+        draw_line(draw, (lay["cx"] + lay["ox"] + dx, lay["cy"] + lay["oy"] + dy), lay["text"], font_path, 8, fill=ink)
         return False
-    scale, spacing = float(adj.get("scale", 1.0)), float(adj.get("spacing", 1.0))
+    scale = float(adj.get("scale", 1.0))
+    sx = min(4.0, max(0.2, float(adj.get("scale_x", 1.0))))
+    sy = min(4.0, max(0.2, float(adj.get("scale_y", 1.0))))
+    spacing = float(adj.get("spacing", 1.0))
     angle = float(adj.get("angle", 0.0))
-    size = max(6, int(round(res["size"] * scale)))
-    lh = res["lh"] * scale * spacing
+    size = max(6, int(round(res["size"] * scale * sy)))
+    lh = res["lh"] * scale * sy * spacing
     n = len(res["lines"])
-    ymid = (res["ys"][0] + res["ys"][-1] + res["lh"]) / 2  # middle of the text block
+    ymid = (res["ys"][0] + res["ys"][-1] + res["lh"]) / 2
     pts = [(c + lay["ox"] + dx, ymid + (i - (n - 1) / 2) * lh + lay["oy"] + dy)
            for i, c in enumerate(res["centers"])]
     outline = adj.get("outline", "auto")
     stroke = {}
-    if outline == "on" or (outline == "auto" and lay["free"]):  # text over artwork: outline keeps it readable
+    if outline == "on" or (outline == "auto" and lay["free"]):
         stroke = {"stroke_width": max(2, size // 7), "stroke_fill": (0, 0, 0) if white else (255, 255, 255)}
-    if abs(angle) < 0.01:
-        for (x, y), line in zip(pts, res["lines"]):
-            draw_line(draw, (x, y), line, font_path, size, fill=ink, **stroke)
-        return True
-    # rotated: draw on a small transparent layer around the text block, rotate it, paste it back
+    # Render once to a transparent layer so horizontal and vertical stretching remain independent.
     wmax = max(width(font_path, size, ln) for ln in res["lines"]) + 2 * size
-    half = int(np.hypot(wmax, n * lh + 2 * size) / 2) + 4
+    half = int(np.hypot(wmax * sx, n * lh + 2 * size) / 2) + 8
     cx, cy = sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n
     bx0, by0 = int(cx) - half, int(cy) - half
     layer = Image.new("RGBA", (2 * half, 2 * half), (0, 0, 0, 0))
     ld = ImageDraw.Draw(layer)
     for (x, y), line in zip(pts, res["lines"]):
         draw_line(ld, (x - bx0, y - by0), line, font_path, size, fill=ink, **stroke)
-    layer = layer.rotate(angle, resample=Image.BICUBIC, center=(cx - bx0, cy - by0))
-    pil.paste(layer, (bx0, by0), layer)
+    if abs(sx - 1.0) > 0.001:
+        layer = layer.resize((max(1, round(layer.width * sx)), layer.height), Image.Resampling.BICUBIC)
+    if abs(angle) > 0.01:
+        layer = layer.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    pil.paste(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)), layer)
     return True
-
 
 def typeset(pil, bubble, text, font_path, upper=True):
     """Fit and draw `text` into one bubble. Returns True if it fit."""
