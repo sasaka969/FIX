@@ -480,7 +480,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.preview.setChecked(True)
         hints = {"move": "Drag text to move it. Edge/corner handles stretch width and height; lock proportions in Edit. Round knob rotates.",
                  "box": "Drag a box around missed text, or click inside a bubble.",
-                 "brush": "Paint over leftover text. Ctrl+Z undoes.", "hand": "Drag to pan. Ctrl+wheel zooms.",
+                 "brush": "Paint over leftover text. Ctrl+Z undoes.", "hand": "Drag to pan. Alt+wheel zooms (Ctrl+wheel also works).",
                  "order": "Click the bubbles in reading order: first, second, third..."}
         self.statusBar().showMessage(hints[name])
 
