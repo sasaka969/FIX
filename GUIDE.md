@@ -5,7 +5,7 @@
 | System | How |
 |---|---|
 | Windows | double-click `run.bat` |
-| Linux / macOS | `bash run.sh` |
+| Linux | `bash run.sh` |
 | Any | `python mangatool.py` |
 
 The first time, answer `Y` to set up. It needs internet. The AI detector model (about 170 MB) is downloaded once.
@@ -61,20 +61,29 @@ Type in the **english** column, then click **2. Render page**. Pages are saved i
   Type them by copy and paste, or on Windows press **Windows key + .** and open the symbols tab.
   Coloured emoji are not supported.
 
-## 6. Adjust the text
+## 6. Canvas navigation (desktop)
+
+- **Alt + mouse wheel up:** zoom in, centred on the pointer.
+- **Alt + mouse wheel down:** zoom out, centred on the pointer.
+- **Ctrl + Up:** pan the page view left.
+- **Ctrl + Down:** pan the page view right.
+- **Middle-mouse drag** or the **Hand** tool: freely pan the canvas.
+- **Ctrl + 0:** fit the page to the window.
+
+## 7. Adjust the text
 
 Open **Adjust text placement** and pick a bubble: move left/right or up/down, text size, line spacing, rotate,
 extra space, text colour, outline, or erase the whole bubble. **Reset this bubble** undoes these.
 
-## 7. Save and continue later
+## 8. Save and continue later
 
 **Save project** gives a JSON file. Later, upload the same page first, then load the project.
 
-## 8. Text outside bubbles
+## 9. Text outside bubbles
 
 Open **Read any text**, paste or upload a crop, then click **Read this text** (needs the Japanese reader).
 
-## 9. Commands
+## 10. Commands
 
 ```bash
 python mangatool.py devices
@@ -83,7 +92,7 @@ python mangatool.py render scans/ --jobs 4
 python mangatool.py --help
 ```
 
-## 10. Problems
+## 11. Problems
 
 | Problem | Try |
 |---|---|
