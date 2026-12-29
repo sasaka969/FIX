@@ -183,6 +183,8 @@ class TextMove:
                 self.cache = None
                 self._display_pixmap_key = None
                 if redraw:
+                    self.load_bubble()
+                else:
                     self.draw()
 
         self.run("Rebuilding cleaned page...", lambda: inpaint.apply_strokes(img, strokes), done)
