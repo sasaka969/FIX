@@ -47,7 +47,7 @@ class Canvas(QGraphicsView):
         ratio = target / current
         if abs(ratio - 1.0) < 1e-6:
             return
-        anchor = anchor or self.viewport().rect().center()
+        anchor = self.viewport().rect().center() if anchor is None else anchor
         scene_point = self.mapToScene(anchor)
         self.scale(ratio, ratio)
         shifted = self.mapFromScene(scene_point)
