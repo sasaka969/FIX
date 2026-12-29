@@ -680,7 +680,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         if self.job or not self.page:
             return
         if not any(b.get("en") for b in self.page.bubbles) or QMessageBox.question(
-                self, "Detect again?", "This replaces the bubbles and translations on this page.") == QMessageBox.Yes):
+                self, "Detect again?", "This replaces the bubbles and translations on this page.") == QMessageBox.Yes:
             self.find([self.page])
 
     def detect_all(self):
