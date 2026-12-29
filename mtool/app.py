@@ -1,14 +1,16 @@
 """Desktop app. All image work is done by the same engine as the web UI and the commands."""
+import copy
 import json
 import os
 import sys
 import time
+import traceback
 import zipfile
 from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QSettings, Qt, QTimer, QPointF, QSize
-from PySide6.QtGui import QActionGroup, QIcon, QImageReader, QAction, QColor, QImage, QKeySequence, QPen, QPixmap, QPolygonF, QShortcut
+from PySide6.QtGui import QActionGroup, QIcon, QAction, QColor, QImage, QKeySequence, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsSimpleTextItem, QHBoxLayout, QToolBar, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 from . import inpaint, reader
@@ -39,6 +41,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.pages, self.page, self.img, self.current, self.job, self.loading = [], None, None, -1, None, False
         self.drag, self.rect_, self.pix, self.overlay = None, None, None, []
         self.cache = None
+        self._display_pixmap_key, self._display_pixmap = None, None
+        self.preview_job, self._preview_pending, self._preview_key = None, None, None
         self.clicked = []
         self.store = QSettings("mangatool", "mangatool")
         self.timer = QTimer(singleShot=True, interval=400)
@@ -275,28 +279,44 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.pages = [Page(p) for p in found]
         self.thumbs.clear()
         for p in self.pages:
-            r = QImageReader(str(p.path))
-            r.setScaledSize(r.size().scaled(56, 80, Qt.KeepAspectRatio))
             self.thumbs.addItem(p.path.name)
             item = self.thumbs.item(self.thumbs.count() - 1)
-            item.setIcon(QIcon(QPixmap.fromImage(r.read())))
+            # Let Qt load a thumbnail when the row is painted; do not decode every page up front.
+            item.setIcon(QIcon(str(p.path)))
             self.tag(item, p)
         self.thumbs.setCurrentRow(0)
 
     def show_page(self, row):
-        if not 0 <= row < len(self.pages):
+        if self.job or not 0 <= row < len(self.pages):
             return
+        self.timer.stop()
         self.save()
-        try:
-            img = read(self.pages[row].path)
-        except (OSError, ValueError) as e:
-            return self.error(str(e))
-        self.page, self.img, self.current = self.pages[row], img, row
-        self.rebuild(False)
-        self.fill()
-        self.canvas.fit()
-        if self.page.locked:
-            self.error(f"{self.page.json.name} is not readable. Changes to this page will not be saved.")
+        page = self.pages[row]
+        previous = (self.page, self.img, self.base if hasattr(self, "base") else None, self.current)
+        self.page, self.current = page, row
+
+        def work():
+            img = read(page.path)
+            return img, inpaint.apply_strokes(img, page.erase)
+
+        def done(result):
+            if self.page is not page:
+                return
+            self.img, self.base = result
+            self.cache = None
+            self._display_pixmap_key = None
+            self.fill()
+            self.canvas.fit()
+            if page.locked:
+                self.error(f"{page.json.name} is not readable. Changes to this page will not be saved.")
+
+        def failed():
+            self.page, self.img, old_base, self.current = previous
+            if old_base is not None:
+                self.base = old_base
+            self.thumbs.setCurrentRow(self.current)
+
+        self.run(f"Loading {page.path.name}...", work, done, failed)
 
     # ---- view
     def label(self, b):
@@ -341,17 +361,50 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.loading = False
         self.draw()
 
+    def _queue_preview(self, key):
+        self._preview_key = key
+        self._preview_pending = (key, self.base, copy.deepcopy(self.page.bubbles), self.font.currentData())
+        if self.preview_job is None:
+            self._start_preview()
+
+    def _start_preview(self):
+        if self._preview_pending is None:
+            return
+        key, base, bubbles, font = self._preview_pending
+        self._preview_pending = None
+        job = Job(lambda: np.ascontiguousarray(render(base, bubbles, font)))
+        self.preview_job = job
+        job.done.connect(lambda image, j=job, k=key, b=base: self._preview_finished(j, k, b, image, None))
+        job.failed.connect(lambda error, j=job, k=key, b=base: self._preview_finished(j, k, b, None, error))
+        job.start()
+
+    def _preview_finished(self, job, key, base, image, error):
+        job.wait()
+        if self.preview_job is job:
+            self.preview_job = None
+        if error:
+            if key == self._preview_key:
+                self.statusBar().showMessage(f"Preview failed: {error}")
+        elif self.page and base is self.base and key == self._preview_key:
+            self.cache = (base, key, image)
+            self.draw()
+        if self._preview_pending is not None:
+            self._start_preview()
+
     def draw(self):
         if not self.page:
             return
         rgb = None
+        display_key = ("original", id(self.img))
         if self.preview.isChecked():
             try:
                 key = (json.dumps(self.page.bubbles, sort_keys=True), self.font.currentData())
-                if not self.cache or self.cache[0] is not self.base or self.cache[1] != key:
-                    image = np.ascontiguousarray(render(self.base, self.page.bubbles, key[1]))
-                    self.cache = (self.base, key, image)
-                rgb = self.cache[2]
+                self._preview_key = key
+                if self.cache and self.cache[0] is self.base and self.cache[1] == key:
+                    rgb = self.cache[2]
+                    display_key = ("preview", id(self.base), key)
+                else:
+                    self._queue_preview(key)
             except Exception as e:
                 self.statusBar().showMessage(f"Preview failed: {e}")
         if rgb is None:
@@ -360,7 +413,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         scene = self.canvas.scene()
         scene.clear()
         self.canvas.band = self.canvas.item = None
-        self.pix = scene.addPixmap(self.pixmap(rgb))
+        if self._display_pixmap_key != display_key or self._display_pixmap is None:
+            self._display_pixmap = self.pixmap(rgb)
+            self._display_pixmap_key = display_key
+        self.pix = scene.addPixmap(self._display_pixmap)
         scene.setSceneRect(0, 0, w, h)
         self.overlay = []
         b = self.bubble()
@@ -422,24 +478,31 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
 
     def add_stroke(self, points):
         if not self.page or self.job:
-            return self.draw()
+            return
         self.page.keep()
         stroke = {"points": points, "size": self.brush_size.value()}
         self.page.erase.append(stroke)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self.base = inpaint.apply_strokes(self.base, [stroke])
-            self.draw()
-        except Exception as e:
-            self.error(f"AI cleanup failed: {e}")
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.save()
+        page, base = self.page, self.base.copy()
+
+        def done(result):
+            if self.page is page:
+                self.base = result
+                self.cache = None
+                self._display_pixmap_key = None
+                self.draw()
+                self.save()
+
+        def failed():
+            if page.erase and page.erase[-1] is stroke:
+                page.erase.pop()
+                page.save()
+
+        self.run("Cleaning page...", lambda: inpaint.apply_strokes(base, [stroke]), done, failed)
 
     # ---- editing
     def edit(self, *_):
         b = self.bubble()
-        if self.loading or not b:
+        if self.loading or self.job or not b:
             return
         b["en"], b["active"] = self.en.toPlainText(), self.use.isChecked()
         adj = dict(b.get("adj") or {})
@@ -541,21 +604,23 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(lambda: self.statusBar().showMessage(f"{message}  ({time.monotonic() - started:.0f} s)"))
         self.clock.start()
-        self.centralWidget().setEnabled(False)
-        self.stop_button.setVisible(message.startswith(("Reading", "Detecting")))
+        # Keep the window responsive while the worker runs. Mutating handlers check self.job.
+        self.stop_button.setVisible(message.startswith("Reading"))
         self.job = Job(fn)
 
         def finish(result=None, error=None):
             self.clock.stop()
             self.job.wait()
             self.job = None
-            self.centralWidget().setEnabled(True)
             self.stop_button.setVisible(False)
             if error:
                 if failed:
                     failed()
                 return self.error(error)
-            done(result)
+            try:
+                done(result)
+            except Exception:
+                self.error(traceback.format_exc())
 
         self.job.done.connect(lambda r: finish(r))
         self.job.failed.connect(lambda e: finish(error=e))
@@ -603,8 +668,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         QMessageBox.warning(self, "mangatool", text)
 
     def closeEvent(self, e):
-        if self.job:
-            if QMessageBox.question(self, "mangatool", "Still working. Quit anyway?") != QMessageBox.Yes:
+        if self.job or self.preview_job:
+            if QMessageBox.question(self, "mangatool", "A background task is still working. Quit anyway?") != QMessageBox.Yes:
                 return e.ignore()
             self.save()
             reader.stop()
