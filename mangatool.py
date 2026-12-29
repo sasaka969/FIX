@@ -147,6 +147,9 @@ def start(args):
 
 
 if __name__ == "__main__":
+    if sys.platform == "darwin":
+        print("macOS is not supported. MangaTool targets Windows and Linux.")
+        sys.exit(2)
     double_clicked = len(sys.argv) == 1 and os.name == "nt"
     start_log(sys.argv[1:])
     try:
