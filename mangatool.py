@@ -137,10 +137,18 @@ def start(args):
             if missing(core):
                 print("Cannot start. Run:  python mangatool.py setup")
                 return 1
-    else:  # an older private environment may lack the desktop or web packages
-        need = {"app": "PySide6", "ui": "gradio"}.get(args[0] if args else "app")
-        if need and missing([need]):
-            setup(web=need == "gradio")
+    else:  # repair incomplete or damaged private environments before importing the app
+        command = args[0] if args else "app"
+        core = ["cv2", "numpy", "PIL", "onnxruntime"]
+        core += {"app": ["PySide6"], "ui": ["gradio"]}.get(command, [])
+        absent = missing(core)
+        if absent:
+            print("Repairing missing dependencies:", ", ".join(absent))
+            setup(web=command == "ui")
+            still_missing = missing(core)
+            if still_missing:
+                raise RuntimeError("Setup finished but these modules are still unavailable: "
+                                   + ", ".join(still_missing))
     from mtool.cli import main
     main(args)
     return 0
