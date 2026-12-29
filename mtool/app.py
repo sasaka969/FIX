@@ -72,7 +72,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.rtl = act("Right-to-left reading", "", checkable=True, checked=True)
         self.ai = act("AI cleanup (LaMa)", "", checkable=True)
         self.ai.toggled.connect(self.set_ai)
-        self.lock_ratio = act("Lock transform proportions", "", checkable=True)\n        menus = (("File", [openf, opend, *exports]),
+        self.lock_ratio = act("Lock transform proportions", "", checkable=True)
+        menus = (("File", [openf, opend, *exports]),
                  ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split),
                            act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en), self.lock_ratio]),
                  ("Page", [det, act("Detect all pages", "Ctrl+Shift+D", self.detect_all), jp, tr, run, self.rtl]),
