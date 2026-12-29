@@ -662,6 +662,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
                         failed()
                     except Exception:
                         error += "\n\nFailure while recovering:\n" + traceback.format_exc()
+                if pending_row is not None and pending_row != self.current:
+                    QTimer.singleShot(0, lambda r=pending_row: self.show_page(r))
                 return self.error(error)
             try:
                 done(result)
