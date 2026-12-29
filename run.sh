@@ -1,4 +1,4 @@
 #!/bin/sh
 cd "$(dirname "$0")" || exit 1
-if [ -x venv/bin/python ]; then PY=venv/bin/python; else PY=python3; fi
-exec "$PY" mangatool.py "$@"
+# Let the launcher select or repair its private .venv; do not reuse stale venv folders.
+exec python3 mangatool.py "$@"
