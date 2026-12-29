@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from PIL import Image
 from PIL import ImageOps
-from .config import POOL
+from .config import POOL, CPU_THREADS
 
 
 _MOCR = None
@@ -24,7 +24,13 @@ def get_ocr():
     with _MOCR_LOCK:
         if _MOCR is None:
             try:
-                from manga_ocr import MangaOcr
+                import torch
+            torch.set_num_threads(CPU_THREADS)
+            try:
+                torch.set_num_interop_threads(1)
+            except RuntimeError:
+                pass  # PyTorch may already have started its inter-op pool
+            from manga_ocr import MangaOcr
             except ImportError:
                 raise RuntimeError("manga-ocr is not installed. Run:  python mangatool.py setup --ocr")
             t = time.time()
@@ -38,7 +44,7 @@ def get_ocr():
         return _MOCR
 
 
-def ocr_many(images, batch=8):
+def ocr_many(images, batch=4):
     """Read many crops; batched on the GPU when possible, one by one otherwise."""
     mocr = get_ocr()
     out = []
