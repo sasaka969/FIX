@@ -42,7 +42,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.drag, self.rect_, self.pix, self.overlay = None, None, None, []
         self.cache = None
         self._display_pixmap_key, self._display_pixmap = None, None
-        self.preview_job, self._preview_pending, self._preview_key = None, None, None
+        self.preview_job, self._preview_pending, self._preview_key, self._preview_active_key = None, None, None, None
         self.clicked = []
         self.store = QSettings("mangatool", "mangatool")
         self.timer = QTimer(singleShot=True, interval=400)
@@ -363,6 +363,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
 
     def _queue_preview(self, key):
         self._preview_key = key
+        if self.preview_job is not None and self._preview_active_key == key:
+            return
+        if self._preview_pending is not None and self._preview_pending[0] == key:
+            return
         self._preview_pending = (key, self.base, copy.deepcopy(self.page.bubbles), self.font.currentData())
         if self.preview_job is None:
             self._start_preview()
@@ -374,6 +378,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self._preview_pending = None
         job = Job(lambda: np.ascontiguousarray(render(base, bubbles, font)))
         self.preview_job = job
+        self._preview_active_key = key
         job.done.connect(lambda image, j=job, k=key, b=base: self._preview_finished(j, k, b, image, None))
         job.failed.connect(lambda error, j=job, k=key, b=base: self._preview_finished(j, k, b, None, error))
         job.start()
@@ -382,6 +387,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         job.wait()
         if self.preview_job is job:
             self.preview_job = None
+            self._preview_active_key = None
+        if self._preview_pending is not None and self._preview_pending[0] == key:
+            self._preview_pending = None
         if error:
             if key == self._preview_key:
                 self.statusBar().showMessage(f"Preview failed: {error}")
@@ -589,7 +597,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
     def undo(self):
         if self.page and self.page.undo and not self.job:
             self.page.bubbles, self.page.erase = self.page.undo.pop()
-            self.rebuild(False)
+            self.rebuild()
             self.fill()
             self.save()
 
