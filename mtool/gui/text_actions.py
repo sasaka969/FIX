@@ -38,7 +38,11 @@ class TextActions:
             page.bubbles = result
             page.save()
             self.fill(row)
-            self.statusBar().showMessage("Japanese read.")
+            read_count = sum(bool(b.get("jp", "").strip()) for b in result)
+            if read_count:
+                self.statusBar().showMessage(f"Japanese OCR read {read_count}/{len(result)} bubbles. Check any empty results manually.")
+            else:
+                self.statusBar().showMessage("OCR returned empty text for every bubble. Check the selected bubble crops and MangaTool log; the reader may not have recognized this page.")
 
         self.run("Reading Japanese. The first time downloads the model; see the black window.", work, done)
 
