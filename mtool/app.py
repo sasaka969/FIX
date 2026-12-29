@@ -230,6 +230,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
                 self.brush_size.value() + v), context=Qt.WidgetShortcut)
         for key, step in (("Ctrl+Return", 1), ("Ctrl+Shift+Return", -1)):
             QShortcut(QKeySequence(key), self, lambda v=step: self.select(self.list.currentRow() + v))
+        QShortcut(QKeySequence("Ctrl+Up"), self, lambda: self.canvas.horizontalScrollBar().setValue(
+            self.canvas.horizontalScrollBar().value() - max(40, self.canvas.horizontalScrollBar().singleStep() * 5)))
+        QShortcut(QKeySequence("Ctrl+Down"), self, lambda: self.canvas.horizontalScrollBar().setValue(
+            self.canvas.horizontalScrollBar().value() + max(40, self.canvas.horizontalScrollBar().singleStep() * 5)))
         for key, step in (("Alt+Right", 1), ("Alt+Left", -1)):
             QShortcut(QKeySequence(key), self, lambda v=step: self.thumbs.setCurrentRow(
                 max(0, min(len(self.pages) - 1, self.current + v))))
