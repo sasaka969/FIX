@@ -291,6 +291,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             return
         self.timer.stop()
         self.save()
+        self._preview_key = None
+        self._preview_pending = None
+        self.cache = None
+        self._display_pixmap_key = None
         page = self.pages[row]
         previous = (self.page, self.img, self.base if hasattr(self, "base") else None, self.current)
         self.page, self.current = page, row
@@ -342,6 +346,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.en.setFocus()
 
     def load_bubble(self, *_):
+        if self.job:
+            return
         b, self.loading = self.bubble(), True
         adj = (b or {}).get("adj") or {}
         self.jp.setPlainText((b or {}).get("jp", ""))
@@ -363,37 +369,38 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
 
     def _queue_preview(self, key):
         self._preview_key = key
-        if self.preview_job is not None and self._preview_active_key == key:
+        page = self.page
+        if self.preview_job is not None and self._preview_active_key == (page, key):
             return
-        if self._preview_pending is not None and self._preview_pending[0] == key:
+        if self._preview_pending is not None and self._preview_pending[:2] == (page, key):
             return
-        self._preview_pending = (key, self.base, copy.deepcopy(self.page.bubbles), self.font.currentData())
+        self._preview_pending = (page, key, self.base, copy.deepcopy(page.bubbles), self.font.currentData())
         if self.preview_job is None:
             self._start_preview()
 
     def _start_preview(self):
         if self._preview_pending is None:
             return
-        key, base, bubbles, font = self._preview_pending
+        page, key, base, bubbles, font = self._preview_pending
         self._preview_pending = None
         job = Job(lambda: np.ascontiguousarray(render(base, bubbles, font)))
         self.preview_job = job
-        self._preview_active_key = key
-        job.done.connect(lambda image, j=job, k=key, b=base: self._preview_finished(j, k, b, image, None))
-        job.failed.connect(lambda error, j=job, k=key, b=base: self._preview_finished(j, k, b, None, error))
+        self._preview_active_key = (page, key)
+        job.done.connect(lambda image, j=job, p=page, k=key, b=base: self._preview_finished(j, p, k, b, image, None))
+        job.failed.connect(lambda error, j=job, p=page, k=key, b=base: self._preview_finished(j, p, k, b, None, error))
         job.start()
 
-    def _preview_finished(self, job, key, base, image, error):
+    def _preview_finished(self, job, page, key, base, image, error):
         job.wait()
         if self.preview_job is job:
             self.preview_job = None
             self._preview_active_key = None
-        if self._preview_pending is not None and self._preview_pending[0] == key:
+        if self._preview_pending is not None and self._preview_pending[:2] == (page, key):
             self._preview_pending = None
         if error:
-            if key == self._preview_key:
+            if page is self.page and key == self._preview_key:
                 self.statusBar().showMessage(f"Preview failed: {error}")
-        elif self.page and base is self.base and key == self._preview_key:
+        elif page is self.page and base is self.base and key == self._preview_key:
             self.cache = (base, key, image)
             self.draw()
         if self._preview_pending is not None:
@@ -415,6 +422,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
                     self._queue_preview(key)
             except Exception as e:
                 self.statusBar().showMessage(f"Preview failed: {e}")
+        else:
+            self._preview_key = None
+            self._preview_pending = None
         if rgb is None:
             rgb = cv2.cvtColor(self.img, cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
