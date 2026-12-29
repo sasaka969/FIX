@@ -37,19 +37,43 @@ class Canvas(QGraphicsView):
         self.zoomed.emit()
 
     def wheelEvent(self, e):
-        if e.modifiers() & (Qt.AltModifier | Qt.ControlModifier):
-            f = 1.2 if e.angleDelta().y() > 0 else 1 / 1.2
-            self.scale(f, f)
-            self.zoomed.emit()
+        if e.modifiers() & Qt.AltModifier:
+            # Prefer wheel notches; trackpads may provide only pixelDelta.
+            delta = e.angleDelta().y() or e.pixelDelta().y()
+            # Respect the OS natural-scroll setting so physical wheel direction
+            # remains consistent: wheel up always zooms in.
+            if e.inverted():
+                delta = -delta
+            if delta:
+                current = self.transform().m11()
+                factor = 1.2 ** (delta / 120) if abs(delta) >= 120 else (1.2 ** (delta / 120))
+                target = max(0.05, min(8.0, current * factor))
+                self.scale(target / current, target / current)
+                self.zoomed.emit()
             e.accept()
         else:
             super().wheelEvent(e)
 
     def keyPressEvent(self, e):
+        # Photoshop-style horizontal canvas navigation:
+        # Ctrl+Up moves the view left; Ctrl+Down moves it right.
+        if e.modifiers() & Qt.ControlModifier:
+            if e.key() == Qt.Key_Up:
+                bar = self.horizontalScrollBar()
+                bar.setValue(bar.value() - max(40, bar.singleStep() * 5))
+                e.accept()
+                return
+            if e.key() == Qt.Key_Down:
+                bar = self.horizontalScrollBar()
+                bar.setValue(bar.value() + max(40, bar.singleStep() * 5))
+                e.accept()
+                return
         step = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}.get(e.key())
-        if step and self.tool == "move":
+        if step and self.tool == "move" and not (e.modifiers() & Qt.ControlModifier):
             k = 10 if e.modifiers() & Qt.ShiftModifier else 1
-            return self.nudged.emit(step[0] * k, step[1] * k)
+            self.nudged.emit(step[0] * k, step[1] * k)
+            e.accept()
+            return
         super().keyPressEvent(e)
 
     def mousePressEvent(self, e):
