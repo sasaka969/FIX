@@ -72,7 +72,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.rtl = act("Right-to-left reading", "", checkable=True, checked=True)
         self.ai = act("AI cleanup (LaMa)", "", checkable=True)
         self.ai.toggled.connect(self.set_ai)
-        menus = (("File", [openf, opend, *exports]),
+        self.lock_ratio = act("Lock transform proportions", "", checkable=True)\n        menus = (("File", [openf, opend, *exports]),
                  ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split),
                            act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en)]),
                  ("Page", [det, act("Detect all pages", "Ctrl+Shift+D", self.detect_all), jp, tr, run, self.rtl]),
@@ -477,7 +477,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.canvas.setCursor({"move": Qt.ArrowCursor, "hand": Qt.OpenHandCursor}.get(name, Qt.CrossCursor))
         if name == "brush":
             self.preview.setChecked(True)
-        hints = {"move": "Drag text to move it. Corner resizes, round knob rotates, arrow keys nudge.",
+        hints = {"move": "Drag text to move it. Edge/corner handles stretch width and height; lock proportions in Edit. Round knob rotates.",
                  "box": "Drag a box around missed text, or click inside a bubble.",
                  "brush": "Paint over leftover text. Ctrl+Z undoes.", "hand": "Drag to pan. Ctrl+wheel zooms.",
                  "order": "Click the bubbles in reading order: first, second, third..."}
