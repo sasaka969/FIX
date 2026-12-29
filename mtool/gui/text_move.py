@@ -114,7 +114,7 @@ class TextMove:
                 return
             self.list.setCurrentRow(min(hits, key=lambda i: np.prod(self.page.bubbles[i]["bbox"][2:])))
             mode = "move"
-        self.drag = {"mode": mode, "from": (x, y), "adj": dict(self.bubble().get("adj") or {}), "back": None}
+        self.drag = {"mode": mode, "from": (x, y), "adj": dict(self.bubble().get("adj") or {}), "rect": tuple(self.rect_) if self.rect_ else None, "back": None}
 
     def prepare_drag(self):
         b, font = self.bubble(), self.font.currentData()
@@ -148,8 +148,8 @@ class TextMove:
         adj = dict(old)
         if d["mode"] == "move":
             adj.update(dx=round(old.get("dx", 0) + x - x0), dy=round(old.get("dy", 0) + y - y0))
-        elif self.rect_:
-            rx, ry, w, h = self.rect_
+        elif d.get("rect"):
+            rx, ry, w, h = d["rect"]
             cx, cy = d.setdefault("centre", (rx + w / 2, ry + h / 2))
             if d["mode"].startswith("resize_"):
                 handle = d["mode"].split("_", 1)[1]
@@ -163,7 +163,7 @@ class TextMove:
                 factor_y = abs(y - anchor_y) / start_h if top or bottom else 1.0
                 if getattr(self, "lock_ratio", None) and self.lock_ratio.isChecked():
                     factor = factor_x if left or right else factor_y
-                    if left or right and top or bottom:
+                    if (left or right) and (top or bottom):
                         factor = min(factor_x, factor_y) if (factor_x < 1 or factor_y < 1) else max(factor_x, factor_y)
                     factor_x = factor_y = factor
                 adj["scale_x"] = round(min(4, max(0.2, old.get("scale_x", 1) * factor_x)), 3)
