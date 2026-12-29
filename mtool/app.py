@@ -1,14 +1,16 @@
 """Desktop app. All image work is done by the same engine as the web UI and the commands."""
+import copy
 import json
 import os
 import sys
 import time
+import traceback
 import zipfile
 from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QSettings, Qt, QTimer, QPointF, QSize
-from PySide6.QtGui import QActionGroup, QIcon, QImageReader, QAction, QColor, QImage, QKeySequence, QPen, QPixmap, QPolygonF, QShortcut
+from PySide6.QtGui import QActionGroup, QIcon, QAction, QColor, QImage, QKeySequence, QPen, QPixmap, QPolygonF, QShortcut
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsSimpleTextItem, QHBoxLayout, QToolBar, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 from . import inpaint, reader
@@ -28,7 +30,7 @@ from .fonts import find_font, list_fonts
 from .manual import custom_region
 from .ocr import _ocr_crop, ocr_available
 from .render import render
-from .split import auto_cut, split_bubble
+from .split import auto_cut, merge_pieces, resolve_text, split_bubble
 
 class Window(Order, TextMove, TextActions, Export, QMainWindow):
     def __init__(self):
@@ -37,8 +39,11 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.resize(1360, 880)
         self.setAcceptDrops(True)
         self.pages, self.page, self.img, self.current, self.job, self.loading = [], None, None, -1, None, False
+        self._pending_page_row = None
         self.drag, self.rect_, self.pix, self.overlay = None, None, None, []
         self.cache = None
+        self._display_pixmap_key, self._display_pixmap = None, None
+        self.preview_job, self._preview_pending, self._preview_key, self._preview_active_key = None, None, None, None
         self.clicked = []
         self.store = QSettings("mangatool", "mangatool")
         self.timer = QTimer(singleShot=True, interval=400)
@@ -61,6 +66,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         run = act("Translate all pages", "Ctrl+Shift+G", lambda: self.translate_pages(True))
         exports = [act("Export images", "Ctrl+E", self.export), act("Export CBZ", "Ctrl+Shift+E", lambda: self.export(True)),
                    act("Export PDF", "Ctrl+Shift+P", lambda: self.export("pdf"))]
+        zoom_out = act("Zoom out", "Ctrl+-", lambda: self.canvas.zoom_out())
+        zoom_in = act("Zoom in", "Ctrl+=", lambda: self.canvas.zoom_in())
+        fit_page = act("Fit page", "Ctrl+0", lambda: self.canvas.fit())
+        merge = act("Merge split bubble", "Ctrl+Shift+J", self.merge_split)
         self.preview = act("Show translation", "Ctrl+T", checkable=True, checked=True)
         self.preview.toggled.connect(lambda _: self.draw())
         self.numbers = act("Show bubble numbers", "", checkable=True, checked=True)
@@ -68,11 +77,12 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.rtl = act("Right-to-left reading", "", checkable=True, checked=True)
         self.ai = act("AI cleanup (LaMa)", "", checkable=True)
         self.ai.toggled.connect(self.set_ai)
+        self.lock_ratio = act("Lock transform proportions", "", checkable=True)
         menus = (("File", [openf, opend, *exports]),
-                 ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split),
-                           act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en)]),
+                 ("Edit", [act("Undo", "Ctrl+Z", self.undo), act("Split bubble", "Ctrl+J", self.split), merge,
+                           act("Copy Japanese", "Ctrl+Shift+C", self.copy_jp), act("Paste translations", "Ctrl+Shift+V", self.paste_en), self.lock_ratio]),
                  ("Page", [det, act("Detect all pages", "Ctrl+Shift+D", self.detect_all), jp, tr, run, self.rtl]),
-                 ("View", [self.preview, self.numbers, act("Fit page", "Ctrl+0", lambda: self.canvas.fit())]),
+                 ("View", [zoom_in, zoom_out, fit_page, self.preview, self.numbers]),
                  ("Settings", [act("Translation settings", "Ctrl+,", self.settings), self.ai]))
         for name, actions in menus:
             self.menuBar().addMenu(name).addActions(actions)
@@ -101,6 +111,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         gap.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         top.addWidget(gap)
         top.addAction(self.preview)
+        top.addSeparator()
+        top.addActions([zoom_out, zoom_in, fit_page])
 
         self.thumbs = QListWidget()
         self.thumbs.setIconSize(QSize(56, 80))
@@ -137,6 +149,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         mid.addLayout(row)
 
         self.crop = QLabel(alignment=Qt.AlignCenter)
+        read_crop_button = QPushButton("Read any text from clipboard crop")
+        read_crop_button.setToolTip("Copy a crop with Win+Shift+S, then read floating text and sound effects.")
+        read_crop_button.clicked.connect(self.read_clipboard_crop)
         self.list = BubbleList()
         self.list.reordered.connect(self.apply_list_order)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -200,6 +215,7 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         section("Original")
         for w in (self.crop, self.jp):
             col.addWidget(w)
+        col.addWidget(read_crop_button)
         col.addLayout(buttons)
         section("Translation")
         col.addWidget(self.en)
@@ -224,6 +240,10 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
                 self.brush_size.value() + v), context=Qt.WidgetShortcut)
         for key, step in (("Ctrl+Return", 1), ("Ctrl+Shift+Return", -1)):
             QShortcut(QKeySequence(key), self, lambda v=step: self.select(self.list.currentRow() + v))
+        QShortcut(QKeySequence("Ctrl+Up"), self, lambda: self.canvas.horizontalScrollBar().setValue(
+            self.canvas.horizontalScrollBar().value() - max(40, self.canvas.horizontalScrollBar().singleStep() * 5)))
+        QShortcut(QKeySequence("Ctrl+Down"), self, lambda: self.canvas.horizontalScrollBar().setValue(
+            self.canvas.horizontalScrollBar().value() + max(40, self.canvas.horizontalScrollBar().singleStep() * 5)))
         for key, step in (("Alt+Right", 1), ("Alt+Left", -1)):
             QShortcut(QKeySequence(key), self, lambda v=step: self.thumbs.setCurrentRow(
                 max(0, min(len(self.pages) - 1, self.current + v))))
@@ -275,28 +295,55 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.pages = [Page(p) for p in found]
         self.thumbs.clear()
         for p in self.pages:
-            r = QImageReader(str(p.path))
-            r.setScaledSize(r.size().scaled(56, 80, Qt.KeepAspectRatio))
             self.thumbs.addItem(p.path.name)
             item = self.thumbs.item(self.thumbs.count() - 1)
-            item.setIcon(QIcon(QPixmap.fromImage(r.read())))
+            # Let Qt load a thumbnail when the row is painted; do not decode every page up front.
+            item.setIcon(QIcon(str(p.path)))
             self.tag(item, p)
         self.thumbs.setCurrentRow(0)
 
     def show_page(self, row):
         if not 0 <= row < len(self.pages):
             return
+        if self.job:
+            # Keep the newest requested page; do not silently discard navigation
+            # while a previous page is loading, detecting, or being read.
+            self._pending_page_row = row
+            return
+        self.timer.stop()
         self.save()
-        try:
-            img = read(self.pages[row].path)
-        except (OSError, ValueError) as e:
-            return self.error(str(e))
-        self.page, self.img, self.current = self.pages[row], img, row
-        self.rebuild(False)
-        self.fill()
-        self.canvas.fit()
-        if self.page.locked:
-            self.error(f"{self.page.json.name} is not readable. Changes to this page will not be saved.")
+        self._preview_key = None
+        self._preview_pending = None
+        self.cache = None
+        self._display_pixmap_key = None
+        page = self.pages[row]
+        previous = (self.page, self.img, self.base if hasattr(self, "base") else None, self.current)
+        self.page, self.current = page, row
+
+        def work():
+            img = read(page.path)
+            return img, inpaint.apply_strokes(img, page.erase)
+
+        def done(result):
+            if self.page is not page:
+                return
+            self.img, self.base = result
+            self.cache = None
+            self._display_pixmap_key = None
+            self.fill()
+            self.canvas.fit()
+            if page.locked:
+                self.error(f"{page.json.name} is not readable. Changes to this page will not be saved.")
+
+        def failed():
+            self.page, self.img, old_base, self.current = previous
+            if old_base is not None:
+                self.base = old_base
+            self.thumbs.blockSignals(True)
+            self.thumbs.setCurrentRow(self.current)
+            self.thumbs.blockSignals(False)
+
+        self.run(f"Loading {page.path.name}...", work, done, failed)
 
     # ---- view
     def label(self, b):
@@ -322,6 +369,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
             self.en.setFocus()
 
     def load_bubble(self, *_):
+        if self.job:
+            return
         b, self.loading = self.bubble(), True
         adj = (b or {}).get("adj") or {}
         self.jp.setPlainText((b or {}).get("jp", ""))
@@ -341,26 +390,74 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.loading = False
         self.draw()
 
+    def _queue_preview(self, key):
+        self._preview_key = key
+        page = self.page
+        if self.preview_job is not None and self._preview_active_key == (page, key):
+            return
+        if self._preview_pending is not None and self._preview_pending[:2] == (page, key):
+            return
+        self._preview_pending = (page, key, self.base, copy.deepcopy(page.bubbles), self.font.currentData())
+        if self.preview_job is None:
+            self._start_preview()
+
+    def _start_preview(self):
+        if self._preview_pending is None:
+            return
+        page, key, base, bubbles, font = self._preview_pending
+        self._preview_pending = None
+        job = Job(lambda: np.ascontiguousarray(render(base, bubbles, font)))
+        self.preview_job = job
+        self._preview_active_key = (page, key)
+        job.done.connect(lambda image, j=job, p=page, k=key, b=base: self._preview_finished(j, p, k, b, image, None))
+        job.failed.connect(lambda error, j=job, p=page, k=key, b=base: self._preview_finished(j, p, k, b, None, error))
+        job.start()
+
+    def _preview_finished(self, job, page, key, base, image, error):
+        job.wait()
+        if self.preview_job is job:
+            self.preview_job = None
+            self._preview_active_key = None
+        if self._preview_pending is not None and self._preview_pending[:2] == (page, key):
+            self._preview_pending = None
+        if error:
+            if page is self.page and key == self._preview_key:
+                self.statusBar().showMessage(f"Preview failed: {error}")
+        elif page is self.page and base is self.base and key == self._preview_key:
+            self.cache = (base, key, image)
+            self.draw()
+        if self._preview_pending is not None:
+            self._start_preview()
+
     def draw(self):
         if not self.page:
             return
         rgb = None
+        display_key = ("original", id(self.img))
         if self.preview.isChecked():
             try:
                 key = (json.dumps(self.page.bubbles, sort_keys=True), self.font.currentData())
-                if not self.cache or self.cache[0] is not self.base or self.cache[1] != key:
-                    image = np.ascontiguousarray(render(self.base, self.page.bubbles, key[1]))
-                    self.cache = (self.base, key, image)
-                rgb = self.cache[2]
+                self._preview_key = key
+                if self.cache and self.cache[0] is self.base and self.cache[1] == key:
+                    rgb = self.cache[2]
+                    display_key = ("preview", id(self.base), key)
+                else:
+                    self._queue_preview(key)
             except Exception as e:
                 self.statusBar().showMessage(f"Preview failed: {e}")
+        else:
+            self._preview_key = None
+            self._preview_pending = None
         if rgb is None:
             rgb = cv2.cvtColor(self.img, cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
         scene = self.canvas.scene()
         scene.clear()
         self.canvas.band = self.canvas.item = None
-        self.pix = scene.addPixmap(self.pixmap(rgb))
+        if self._display_pixmap_key != display_key or self._display_pixmap is None:
+            self._display_pixmap = self.pixmap(rgb)
+            self._display_pixmap_key = display_key
+        self.pix = scene.addPixmap(self._display_pixmap)
         scene.setSceneRect(0, 0, w, h)
         self.overlay = []
         b = self.bubble()
@@ -401,9 +498,9 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.canvas.setCursor({"move": Qt.ArrowCursor, "hand": Qt.OpenHandCursor}.get(name, Qt.CrossCursor))
         if name == "brush":
             self.preview.setChecked(True)
-        hints = {"move": "Drag text to move it. Corner resizes, round knob rotates, arrow keys nudge.",
+        hints = {"move": "Drag text to move it. Edge/corner handles stretch width and height; lock proportions in Edit. Round knob rotates.",
                  "box": "Drag a box around missed text, or click inside a bubble.",
-                 "brush": "Paint over leftover text. Ctrl+Z undoes.", "hand": "Drag to pan. Ctrl+wheel zooms.",
+                 "brush": "Paint over leftover text. Ctrl+Z undoes.", "hand": "Drag to pan. Ctrl/Alt+wheel or the toolbar zooms; Ctrl+Up/Down pans left/right.",
                  "order": "Click the bubbles in reading order: first, second, third..."}
         self.statusBar().showMessage(hints[name])
 
@@ -412,34 +509,44 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         item.setText(f"{p.path.name}\n{done}/{len(p.bubbles)} translated" if p.bubbles else p.path.name)
 
     def set_ai(self, on):
+        if self.job:
+            previous = self.ai.blockSignals(True)
+            self.ai.setChecked(not on)  # restore the previous state without triggering another toggle
+            self.ai.blockSignals(previous)
+            return
         if not on:
             inpaint.unload()
             return self.rebuild()
-        if self.job:
-            return self.ai.setChecked(False)
         self.run("Loading AI cleanup. The first time downloads 208 MB.", inpaint.load,
                  lambda _: self.rebuild(), lambda: self.ai.setChecked(False))
 
     def add_stroke(self, points):
         if not self.page or self.job:
-            return self.draw()
+            return
         self.page.keep()
         stroke = {"points": points, "size": self.brush_size.value()}
         self.page.erase.append(stroke)
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self.base = inpaint.apply_strokes(self.base, [stroke])
-            self.draw()
-        except Exception as e:
-            self.error(f"AI cleanup failed: {e}")
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.save()
+        page, base = self.page, self.base.copy()
+
+        def done(result):
+            if self.page is page:
+                self.base = result
+                self.cache = None
+                self._display_pixmap_key = None
+                self.draw()
+                self.save()
+
+        def failed():
+            if page.erase and page.erase[-1] is stroke:
+                page.erase.pop()
+                page.save()
+
+        self.run("Cleaning page...", lambda: inpaint.apply_strokes(base, [stroke]), done, failed)
 
     # ---- editing
     def edit(self, *_):
         b = self.bubble()
-        if self.loading or not b:
+        if self.loading or self.job or not b:
             return
         b["en"], b["active"] = self.en.toPlainText(), self.use.isChecked()
         adj = dict(b.get("adj") or {})
@@ -509,24 +616,58 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         b = self.bubble()
         if not b or self.job:
             return
-        try:
-            cut, _ = auto_cut(self.img, b)
+        page, img = self.page, self.img
+        row = self.list.currentRow()
+        bubble = copy.deepcopy(b)
+        next_id = max((c["id"] for c in page.bubbles), default=0) + 1
+
+        def work():
+            cut, _ = auto_cut(img, bubble)
             if cut is None:
                 raise ValueError("No join found. Delete it and drag two boxes instead.")
-            parts = split_bubble(self.img, b, cut, max(c["id"] for c in self.page.bubbles) + 1)
-        except ValueError as e:
-            return self.statusBar().showMessage(str(e))
+            return split_bubble(img, bubble, cut, next_id)
+
+        def done(parts):
+            if self.page is not page:
+                return
+            page.keep()
+            page.bubbles[row:row + 1] = parts
+            number(page.bubbles)
+            self.fill(row)
+            self.save()
+
+        def failed():
+            # ValueError is reported by run(); leave the original bubble untouched.
+            return
+
+        self.run("Splitting bubble...", work, done, failed)
+
+    def merge_split(self):
+        b = self.bubble()
+        if not self.page or self.job or not b:
+            return
+        group = b.get("group")
+        if group is None:
+            return self.statusBar().showMessage("Select one half of a split bubble first.")
+        members = [c for c in self.page.bubbles if c.get("group") == group]
+        if len(members) < 2:
+            return self.statusBar().showMessage("This split bubble has no other part to merge.")
+        row = min(self.page.bubbles.index(c) for c in members)
+        merged = merge_pieces(members)
+        merged["jp"] = " ".join(c.get("jp", "").strip() for c in members if c.get("jp", "").strip())
+        merged["en"] = resolve_text(members).get(members[0]["id"], merged.get("en", ""))
         self.page.keep()
-        row = self.list.currentRow()
-        self.page.bubbles[row:row + 1] = parts
+        self.page.bubbles = [c for c in self.page.bubbles if c.get("group") != group]
+        self.page.bubbles.insert(row, merged)
         number(self.page.bubbles)
         self.fill(row)
         self.save()
+        self.statusBar().showMessage("Split bubble merged back into one.")
 
     def undo(self):
         if self.page and self.page.undo and not self.job:
             self.page.bubbles, self.page.erase = self.page.undo.pop()
-            self.rebuild(False)
+            self.rebuild()
             self.fill()
             self.save()
 
@@ -541,21 +682,32 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(lambda: self.statusBar().showMessage(f"{message}  ({time.monotonic() - started:.0f} s)"))
         self.clock.start()
-        self.centralWidget().setEnabled(False)
-        self.stop_button.setVisible(message.startswith(("Reading", "Detecting")))
+        # Keep the window responsive while the worker runs. Mutating handlers check self.job.
+        self.stop_button.setVisible(message.startswith("Reading"))
         self.job = Job(fn)
 
         def finish(result=None, error=None):
             self.clock.stop()
             self.job.wait()
             self.job = None
-            self.centralWidget().setEnabled(True)
             self.stop_button.setVisible(False)
+            pending_row, self._pending_page_row = self._pending_page_row, None
             if error:
                 if failed:
-                    failed()
+                    try:
+                        failed()
+                    except Exception:
+                        error += "\n\nFailure while recovering:\n" + traceback.format_exc()
+                if pending_row is not None and pending_row != self.current:
+                    QTimer.singleShot(0, lambda r=pending_row: self.show_page(r))
                 return self.error(error)
-            done(result)
+            try:
+                done(result)
+            except Exception:
+                self.error(traceback.format_exc())
+            finally:
+                if pending_row is not None and pending_row != self.current:
+                    QTimer.singleShot(0, lambda r=pending_row: self.show_page(r))
 
         self.job.done.connect(lambda r: finish(r))
         self.job.failed.connect(lambda e: finish(error=e))
@@ -589,11 +741,15 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         self.run(f"Detecting {len(pages)} page(s). The first run downloads the model.", work, done)
 
     def detect_page(self):
-        if self.page and (not any(b.get("en") for b in self.page.bubbles) or QMessageBox.question(
-                self, "Detect again?", "This replaces the bubbles and translations on this page.") == QMessageBox.Yes):
+        if self.job or not self.page:
+            return
+        if not any(b.get("en") for b in self.page.bubbles) or QMessageBox.question(
+                self, "Detect again?", "This replaces the bubbles and translations on this page.") == QMessageBox.Yes:
             self.find([self.page])
 
     def detect_all(self):
+        if self.job:
+            return
         todo = [p for p in self.pages if not p.bubbles and not p.locked]  # never replace existing work
         if todo:
             self.find(todo)
@@ -603,8 +759,8 @@ class Window(Order, TextMove, TextActions, Export, QMainWindow):
         QMessageBox.warning(self, "mangatool", text)
 
     def closeEvent(self, e):
-        if self.job:
-            if QMessageBox.question(self, "mangatool", "Still working. Quit anyway?") != QMessageBox.Yes:
+        if self.job or self.preview_job:
+            if QMessageBox.question(self, "mangatool", "A background task is still working. Quit anyway?") != QMessageBox.Yes:
                 return e.ignore()
             self.save()
             reader.stop()

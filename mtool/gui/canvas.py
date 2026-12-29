@@ -17,7 +17,7 @@ class Canvas(QGraphicsView):
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self))  # parented, or Python frees it
-        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setRenderHints(QPainter.Antialiasing)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.tool, self.brush_px = "move", 20
         self.start = self.last = self.band = self.item = None
@@ -33,22 +33,62 @@ class Canvas(QGraphicsView):
             painter.drawText(self.viewport().rect(), Qt.AlignCenter, "Drop pages, a folder or a CBZ here")
 
     def fit(self):
+        if not self.scene().items():
+            return
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
         self.zoomed.emit()
 
+    def zoom_by(self, factor, anchor=None):
+        """Zoom around a viewport point while keeping that exact page point under it."""
+        current = self.transform().m11()
+        if current <= 0:
+            return
+        target = max(0.05, min(8.0, current * float(factor)))
+        ratio = target / current
+        if abs(ratio - 1.0) < 1e-6:
+            return
+        anchor = self.viewport().rect().center() if anchor is None else anchor
+        scene_point = self.mapToScene(anchor)
+        self.scale(ratio, ratio)
+        shifted = self.mapFromScene(scene_point)
+        delta = shifted - anchor
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + delta.x())
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + delta.y())
+        self.zoomed.emit()
+
+    def zoom_in(self):
+        self.zoom_by(1.2)
+
+    def zoom_out(self):
+        self.zoom_by(1 / 1.2)
+
     def wheelEvent(self, e):
-        if e.modifiers() & Qt.ControlModifier:
-            f = 1.2 if e.angleDelta().y() > 0 else 1 / 1.2
-            self.scale(f, f)
-            self.zoomed.emit()
+        if e.modifiers() & (Qt.AltModifier | Qt.ControlModifier):
+            delta = e.angleDelta().y() or e.pixelDelta().y()
+            if e.inverted():
+                delta = -delta
+            if delta:
+                self.zoom_by(1.15 ** (delta / 120), e.position().toPoint())
+            e.accept()
         else:
             super().wheelEvent(e)
 
     def keyPressEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:
+            if e.key() in (Qt.Key_Plus, Qt.Key_Equal):
+                self.zoom_in()
+                e.accept()
+                return
+            if e.key() == Qt.Key_Minus:
+                self.zoom_out()
+                e.accept()
+                return
         step = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}.get(e.key())
-        if step and self.tool == "move":
+        if step and self.tool == "move" and not (e.modifiers() & Qt.ControlModifier):
             k = 10 if e.modifiers() & Qt.ShiftModifier else 1
-            return self.nudged.emit(step[0] * k, step[1] * k)
+            self.nudged.emit(step[0] * k, step[1] * k)
+            e.accept()
+            return
         super().keyPressEvent(e)
 
     def mousePressEvent(self, e):

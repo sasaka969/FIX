@@ -2,11 +2,14 @@
 import copy
 import re
 
+import numpy as np
+from PIL import Image
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .. import reader, translate
 from ..detect import detect
-from ..ocr import install_ocr, ocr_available
+from ..ocr import install_ocr, ocr_available, read_any
 from ..symbols import has_glyph
 from .project import read
 from .settings import Settings
@@ -14,6 +17,36 @@ from .settings import Settings
 
 class TextActions:
     # ---- text
+    def read_clipboard_crop(self):
+        """Run the web UI's multi-variant OCR on an image crop copied to the clipboard."""
+        if self.job:
+            return
+        image = QApplication.clipboard().image()
+        if image.isNull():
+            return self.statusBar().showMessage("Copy a text crop first (for example with Win+Shift+S), then try again.")
+        image = image.convertToFormat(QImage.Format_RGB888)
+        raw = np.frombuffer(image.bits(), dtype=np.uint8, count=image.sizeInBytes())
+        rgb = raw.reshape(image.height(), image.bytesPerLine())[:, :image.width() * 3]
+        crop = Image.fromarray(rgb.reshape(image.height(), image.width(), 3).copy())
+        if not ocr_available() and QMessageBox.question(
+                self, "Install the Japanese reader?", "A large one-time download (manga-ocr and PyTorch). "
+                "It can take many minutes; progress shows in the black window.") != QMessageBox.Yes:
+            return
+
+        def work():
+            if not ocr_available():
+                install_ocr()
+            return read_any(crop)
+
+        def done(result):
+            if not result:
+                return self.statusBar().showMessage("No text was recognized in that crop.")
+            QApplication.clipboard().setText(result)
+            QMessageBox.information(self, "Japanese OCR results",
+                                    result + "\n\nAll distinct readings were copied to the clipboard.")
+
+        self.run("Reading text crop (trying several image variants)...", work, done)
+
     def read_japanese(self):
         if not self.page or self.job:
             return
@@ -38,7 +71,11 @@ class TextActions:
             page.bubbles = result
             page.save()
             self.fill(row)
-            self.statusBar().showMessage("Japanese read.")
+            read_count = sum(bool(b.get("jp", "").strip()) for b in result)
+            if read_count:
+                self.statusBar().showMessage(f"Japanese OCR read {read_count}/{len(result)} bubbles. Check any empty results manually.")
+            else:
+                self.statusBar().showMessage("OCR returned empty text for every bubble. Check the selected bubble crops and MangaTool log; the reader may not have recognized this page.")
 
         self.run("Reading Japanese. The first time downloads the model; see the black window.", work, done)
 

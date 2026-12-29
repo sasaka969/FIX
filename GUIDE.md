@@ -5,7 +5,7 @@
 | System | How |
 |---|---|
 | Windows | double-click `run.bat` |
-| Linux / macOS | `bash run.sh` |
+| Linux | `bash run.sh` |
 | Any | `python mangatool.py` |
 
 The first time, answer `Y` to set up. It needs internet. The AI detector model (about 170 MB) is downloaded once.
@@ -44,7 +44,7 @@ Upload a page, then click **1. Detect bubbles**.
 
 - **Auto split** finds where two bubbles join.
 - **Split along my line**: draw a line right across the join first.
-- **Undo split** joins the halves again.
+- **Merge split bubble** (Ctrl+Shift+J) joins the selected split group back into one bubble. It keeps the first part's translation and combines the Japanese readings.
 - Type English for each half, or write it all in the first with `|` at the break: `Huh? | I don't need it.`
 
 ## 5. Translate and render
@@ -61,20 +61,30 @@ Type in the **english** column, then click **2. Render page**. Pages are saved i
   Type them by copy and paste, or on Windows press **Windows key + .** and open the symbols tab.
   Coloured emoji are not supported.
 
-## 6. Adjust the text
+## 6. Canvas navigation (desktop)
+
+- **Zoom in / Zoom out** buttons are on the top toolbar; they work even when the canvas is not focused.
+- **Ctrl + mouse wheel** or **Alt + mouse wheel:** zoom smoothly, centred on the pointer.
+- **Ctrl + =** / **Ctrl + -:** zoom in / out when the canvas has focus.
+- **Ctrl + Up:** pan the page view left.
+- **Ctrl + Down:** pan the page view right.
+- **Middle-mouse drag** or the **Hand** tool: freely pan the canvas.
+- **Ctrl + 0:** fit the page to the window.
+
+## 7. Adjust the text
 
 Open **Adjust text placement** and pick a bubble: move left/right or up/down, text size, line spacing, rotate,
 extra space, text colour, outline, or erase the whole bubble. **Reset this bubble** undoes these.
 
-## 7. Save and continue later
+## 8. Save and continue later
 
 **Save project** gives a JSON file. Later, upload the same page first, then load the project.
 
-## 8. Text outside bubbles
+## 9. Text outside bubbles
 
-Open **Read any text**, paste or upload a crop, then click **Read this text** (needs the Japanese reader).
+Copy a crop to the clipboard (for example with **Win + Shift + S**), then click **Read any text from clipboard crop**. MangaTool tries several image variants and copies all distinct readings to the clipboard (needs the Japanese reader).
 
-## 9. Commands
+## 10. Commands
 
 ```bash
 python mangatool.py devices
@@ -83,7 +93,7 @@ python mangatool.py render scans/ --jobs 4
 python mangatool.py --help
 ```
 
-## 10. Problems
+## 11. Problems
 
 | Problem | Try |
 |---|---|
