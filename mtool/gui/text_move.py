@@ -1,4 +1,5 @@
 """Dragging, resizing and rotating the translated text."""
+import json
 import math
 
 import cv2
@@ -31,14 +32,26 @@ class TextMove:
         return "" if t == "-" else t
 
     def text_rect(self, b):
-        """Where the English of this bubble lands, found by drawing it on a blank sheet."""
+        """Find the rendered text bounds, caching repeated selections of the same bubble."""
         text = self.text_of(b)
         if not text:
             return None
+        font = self.font.currentData()
+        key = (b.get("id"), text, str(font), tuple(b["bbox"]),
+               tuple(map(tuple, b["contour"])), json.dumps(b.get("adj") or {}, sort_keys=True))
+        cache = getattr(self, "_text_rect_cache", None)
+        if cache is None:
+            cache = self._text_rect_cache = {}
+        if key in cache:
+            return cache[key]
         blank = Image.new("RGB", (self.img.shape[1], self.img.shape[0]), (128, 128, 128))
-        draw_layout(blank, layout(b, text, self.font.currentData(), True), self.font.currentData())
+        draw_layout(blank, layout(b, text, font, True), font)
         box = ImageChops.difference(blank, Image.new("RGB", blank.size, (128, 128, 128))).getbbox()
-        return (box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
+        result = (box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
+        if len(cache) >= 256:
+            cache.clear()
+        cache[key] = result
+        return result
 
     def handles(self):
         x, y, w, h = self.rect_
@@ -160,13 +173,17 @@ class TextMove:
 
     # ---- cleanup
     def rebuild(self, redraw=True):
-        if not self.page:
+        if not self.page or self.job:
             return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            self.base = inpaint.apply_strokes(self.img, self.page.erase)
-            if redraw:
-                self.draw()
-        finally:
-            QApplication.restoreOverrideCursor()
+        page, img, strokes = self.page, self.img, list(self.page.erase)
+
+        def done(base):
+            if self.page is page:
+                self.base = base
+                self.cache = None
+                self._display_pixmap_key = None
+                if redraw:
+                    self.draw()
+
+        self.run("Rebuilding cleaned page...", lambda: inpaint.apply_strokes(img, strokes), done)
 
