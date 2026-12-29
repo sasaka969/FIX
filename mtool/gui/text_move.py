@@ -55,8 +55,14 @@ class TextMove:
 
     def handles(self):
         x, y, w, h = self.rect_
-        s = 6 / max(self.canvas.transform().m11(), 0.05)  # same size on screen at any zoom
-        return s, QPointF(x + w, y + h), QPointF(x + w / 2, y - 4 * s)
+        s = 6 / max(self.canvas.transform().m11(), 0.05)
+        pts = {
+            "nw": QPointF(x, y), "n": QPointF(x + w / 2, y), "ne": QPointF(x + w, y),
+            "e": QPointF(x + w, y + h / 2), "se": QPointF(x + w, y + h),
+            "s": QPointF(x + w / 2, y + h), "sw": QPointF(x, y + h),
+            "w": QPointF(x, y + h / 2),
+        }
+        return s, pts
 
     def frame(self):
         scene = self.canvas.scene()
@@ -66,12 +72,15 @@ class TextMove:
         if not self.rect_:
             return
         x, y, w, h = self.rect_
-        s, corner, knob = self.handles()
+        s, pts = self.handles()
         pen = self.pen("#2f9bff", 2)
-        self.overlay = [scene.addRect(x, y, w, h, pen),
-                        scene.addRect(corner.x() - s, corner.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff")),
-                        scene.addLine(x + w / 2, y, knob.x(), knob.y(), pen),
-                        scene.addEllipse(knob.x() - s, knob.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff"))]
+        self.overlay = [scene.addRect(x, y, w, h, pen)]
+        for point in pts.values():
+            self.overlay.append(scene.addRect(point.x() - s, point.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff")))
+        # Rotation knob remains above the centre of the top edge.
+        knob = QPointF(x + w / 2, y - 4 * s)
+        self.overlay.extend([scene.addLine(x + w / 2, y, knob.x(), knob.y(), pen),
+                             scene.addEllipse(knob.x() - s, knob.y() - s, 2 * s, 2 * s, pen, QColor("#ffffff"))])
 
     def grab_text(self, x, y):
         self.drag = None
@@ -84,13 +93,16 @@ class TextMove:
                 return self.list.setCurrentRow(i)
         mode = None
         if self.rect_:
-            s, corner, knob = self.handles()
+            s, pts = self.handles()
             bx, by, w, h = self.rect_
-            if math.hypot(x - corner.x(), y - corner.y()) < 2 * s:
-                mode = "size"
-            elif math.hypot(x - knob.x(), y - knob.y()) < 2 * s:
+            knob = QPointF(bx + w / 2, by - 4 * s)
+            for name, point in pts.items():
+                if math.hypot(x - point.x(), y - point.y()) < 2 * s:
+                    mode = "resize_" + name
+                    break
+            if not mode and math.hypot(x - knob.x(), y - knob.y()) < 2 * s:
                 mode = "turn"
-            elif bx <= x <= bx + w and by <= y <= by + h:
+            elif not mode and bx <= x <= bx + w and by <= y <= by + h:
                 mode = "move"
         if not mode:
             def inside(c):
@@ -139,9 +151,23 @@ class TextMove:
         elif self.rect_:
             rx, ry, w, h = self.rect_
             cx, cy = d.setdefault("centre", (rx + w / 2, ry + h / 2))
-            if d["mode"] == "size":
-                ratio = math.hypot(x - cx, y - cy) / max(math.hypot(x0 - cx, y0 - cy), 1)
-                adj["scale"] = round(min(4, max(0.2, old.get("scale", 1) * ratio)), 2)
+            if d["mode"].startswith("resize_"):
+                handle = d["mode"].split("_", 1)[1]
+                left, right = handle in ("nw", "w", "sw"), handle in ("ne", "e", "se")
+                top, bottom = handle in ("nw", "n", "ne"), handle in ("sw", "s", "se")
+                anchor_x = rx + w if left else rx if right else cx
+                anchor_y = ry + h if top else ry if bottom else cy
+                start_w = max(1.0, abs(x0 - anchor_x)) if left or right else w
+                start_h = max(1.0, abs(y0 - anchor_y)) if top or bottom else h
+                factor_x = abs(x - anchor_x) / start_w if left or right else 1.0
+                factor_y = abs(y - anchor_y) / start_h if top or bottom else 1.0
+                if getattr(self, "lock_ratio", None) and self.lock_ratio.isChecked():
+                    factor = factor_x if left or right else factor_y
+                    if left or right and top or bottom:
+                        factor = min(factor_x, factor_y) if (factor_x < 1 or factor_y < 1) else max(factor_x, factor_y)
+                    factor_x = factor_y = factor
+                adj["scale_x"] = round(min(4, max(0.2, old.get("scale_x", 1) * factor_x)), 3)
+                adj["scale_y"] = round(min(4, max(0.2, old.get("scale_y", 1) * factor_y)), 3)
             else:
                 turn = math.degrees(math.atan2(y - cy, x - cx) - math.atan2(y0 - cy, x0 - cx))
                 adj["angle"] = round((old.get("angle", 0) - turn + 180) % 360 - 180)
@@ -173,7 +199,7 @@ class TextMove:
         b = self.bubble()
         if b and not self.job:
             self.page.keep()
-            b["adj"] = {k: v for k, v in (b.get("adj") or {}).items() if k not in ("dx", "dy", "scale", "angle")}
+            b["adj"] = {k: v for k, v in (b.get("adj") or {}).items() if k not in ("dx", "dy", "scale", "scale_x", "scale_y", "angle")}
             self.load_bubble()
             self.save()
 
